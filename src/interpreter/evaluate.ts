@@ -49,11 +49,12 @@ function run(start: Step): Value {
 
     const { value } = step;
     if (isThunk(value)) {
-      if (value.memoized) {
-        step = { kind: "return", value: value.memoized };
+      const { state } = value;
+      if (state.forced) {
+        step = { kind: "return", value: state.value };
       } else {
         stack.push({ kind: "memoize", thunk: value });
-        step = { kind: "eval", expr: value.expression, env: value.environment };
+        step = { kind: "eval", expr: state.expression, env: state.environment };
       }
       continue;
     }
@@ -61,7 +62,7 @@ function run(start: Step): Value {
     const frame = stack.pop();
     if (!frame) return value;
     if (frame.kind === "memoize") {
-      frame.thunk.memoized = value;
+      frame.thunk.state = { forced: true, value };
     } else {
       step = frame.next(value);
     }

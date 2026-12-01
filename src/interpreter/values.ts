@@ -37,11 +37,13 @@ export type FunctionValue = {
   closure: Environment;
 };
 
+// A forced thunk drops its expression and environment; keeping them would
+// keep every value's whole computation history reachable.
 export type ThunkValue = {
   type: ValueType.Thunk;
-  expression: Expression;
-  environment: Environment;
-  memoized?: Value;
+  state:
+    | { forced: false; expression: Expression; environment: Environment }
+    | { forced: true; value: Value };
 };
 
 // Function scopes hold exactly one parameter, but the global scope is
@@ -98,7 +100,6 @@ export function createThunk(
 ): ThunkValue {
   return {
     type: ValueType.Thunk,
-    expression,
-    environment,
+    state: { forced: false, expression, environment },
   };
 }
