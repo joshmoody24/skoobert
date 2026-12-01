@@ -14,7 +14,6 @@ import {
   lookupVariable,
   createThunk,
 } from "./values.js";
-import { force } from "./force.js";
 import { evaluate } from "./evaluate.js";
 import { textToChurchList } from "./input.js";
 
@@ -87,9 +86,7 @@ function evaluateSideEffect(
 ): void {
   switch (sideEffect.type) {
     case NodeType.ConsoleLog: {
-      const value = evaluate(sideEffect.argument, env);
-      const forced = force(value, evaluate);
-      outputHandler(forced);
+      outputHandler(evaluate(sideEffect.argument, env));
       break;
     }
     default:

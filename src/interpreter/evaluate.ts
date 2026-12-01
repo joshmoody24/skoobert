@@ -2,269 +2,263 @@ import {
   NodeType,
   type Expression,
   type ConditionalExpression,
-  type LogicalOrExpression,
-  type LogicalAndExpression,
-  type EqualityExpression,
-  type RelationalExpression,
-  type AdditiveExpression,
-  type MultiplicativeExpression,
-  type UnaryExpression,
-  type PrimaryExpression,
   type Literal,
 } from "../types/ast.js";
 import {
   ValueType,
   type Value,
+  type ThunkValue,
   type Environment,
+  isThunk,
   lookupVariable,
   createThunk,
   extendEnvironment,
 } from "./values.js";
-import { force } from "./force.js";
 
+// Evaluation runs on an explicit stack instead of JS recursion, because JS
+// engines don't eliminate tail calls and lazy programs nest very deeply
+// (e.g. a Scott-encoded 186276 is 186276 nested thunks).
+type Step =
+  | { kind: "eval"; expr: Node; env: Environment }
+  | { kind: "return"; value: Value };
+
+type Frame =
+  | { kind: "memoize"; thunk: ThunkValue }
+  | { kind: "then"; next: (value: Value) => Step };
+
+type Node = Expression | ConditionalExpression;
+
+// Both return a forced value: never a thunk.
 export function evaluate(expr: Expression, env: Environment): Value {
-  return evaluateBody(expr.body, env);
+  return run({ kind: "eval", expr, env });
 }
 
-function evaluateBody(expr: ConditionalExpression, env: Environment): Value {
-  if (expr.type === NodeType.Conditional) {
-    const condition = force(evaluateBody(expr.condition, env), evaluate);
+export function force(value: Value): Value {
+  return run({ kind: "return", value });
+}
 
-    if (condition.type !== ValueType.Boolean) {
-      throw new Error("Condition must be a boolean");
+function run(start: Step): Value {
+  const stack: Frame[] = [];
+  let step = start;
+
+  for (;;) {
+    if (step.kind === "eval") {
+      step = evalStep(step.expr, step.env, stack);
+      continue;
     }
 
-    return condition.value
-      ? createThunk(
-          { type: NodeType.Expression, body: expr.valueIfTrue.body },
-          env
-        )
-      : createThunk(
-          { type: NodeType.Expression, body: expr.valueIfFalse.body },
-          env
-        );
-  }
-
-  return evaluateLogicalOr(expr, env);
-}
-
-function evaluateLogicalOr(expr: LogicalOrExpression, env: Environment): Value {
-  if (expr.type === NodeType.LogicalOr) {
-    const left = force(evaluateLogicalOr(expr.left, env), evaluate);
-
-    if (left.type === ValueType.Boolean && left.value === true) {
-      return left;
-    }
-
-    return evaluateLogicalAnd(expr.right, env);
-  }
-
-  return evaluateLogicalAnd(expr, env);
-}
-
-function evaluateLogicalAnd(
-  expr: LogicalAndExpression,
-  env: Environment
-): Value {
-  if (expr.type === NodeType.LogicalAnd) {
-    const left = force(evaluateLogicalAnd(expr.left, env), evaluate);
-
-    if (left.type === ValueType.Boolean && left.value === false) {
-      return left;
-    }
-
-    return evaluateEquality(expr.right, env);
-  }
-
-  return evaluateEquality(expr, env);
-}
-
-function evaluateEquality(expr: EqualityExpression, env: Environment): Value {
-  if (expr.type === NodeType.Equality) {
-    const left = force(evaluateEquality(expr.left, env), evaluate);
-    const right = force(evaluateRelational(expr.right, env), evaluate);
-
-    const result =
-      expr.operator === "==="
-        ? valuesEqual(left, right)
-        : !valuesEqual(left, right);
-
-    return { type: ValueType.Boolean, value: result };
-  }
-
-  return evaluateRelational(expr, env);
-}
-
-function evaluateRelational(
-  expr: RelationalExpression,
-  env: Environment
-): Value {
-  if (expr.type === NodeType.Relational) {
-    const left = force(evaluateRelational(expr.left, env), evaluate);
-    const right = force(evaluateAdditive(expr.right, env), evaluate);
-
-    if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
-      throw new Error("Relational operators require numbers");
-    }
-
-    let result: boolean;
-    switch (expr.operator) {
-      case "<":
-        result = left.value < right.value;
-        break;
-      case "<=":
-        result = left.value <= right.value;
-        break;
-      case ">":
-        result = left.value > right.value;
-        break;
-      case ">=":
-        result = left.value >= right.value;
-        break;
-      default:
-        throw new Error(
-          `Unknown relational operator: ${(expr as { operator: unknown }).operator}`
-        );
-    }
-
-    return { type: ValueType.Boolean, value: result };
-  }
-
-  return evaluateAdditive(expr, env);
-}
-
-function evaluateAdditive(expr: AdditiveExpression, env: Environment): Value {
-  if (expr.type === NodeType.Additive) {
-    const left = force(evaluateAdditive(expr.left, env), evaluate);
-    const right = force(evaluateMultiplicative(expr.right, env), evaluate);
-
-    if (expr.operator === "+") {
-      if (left.type === ValueType.String || right.type === ValueType.String) {
-        const leftStr = valueToString(left);
-        const rightStr = valueToString(right);
-        return { type: ValueType.String, value: leftStr + rightStr };
+    const { value } = step;
+    if (isThunk(value)) {
+      if (value.memoized) {
+        step = { kind: "return", value: value.memoized };
+      } else {
+        stack.push({ kind: "memoize", thunk: value });
+        step = { kind: "eval", expr: value.expression, env: value.environment };
       }
-
-      if (left.type === ValueType.Number && right.type === ValueType.Number) {
-        return { type: ValueType.Number, value: left.value + right.value };
-      }
-
-      throw new Error("Invalid types for + operator");
+      continue;
     }
 
-    if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
-      throw new Error("- operator requires numbers");
-    }
-
-    return { type: ValueType.Number, value: left.value - right.value };
-  }
-
-  return evaluateMultiplicative(expr, env);
-}
-
-function evaluateMultiplicative(
-  expr: MultiplicativeExpression,
-  env: Environment
-): Value {
-  if (expr.type === NodeType.Multiplicative) {
-    const left = force(evaluateMultiplicative(expr.left, env), evaluate);
-    const right = force(evaluateUnary(expr.right, env), evaluate);
-
-    if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
-      throw new Error(`${expr.operator} operator requires numbers`);
-    }
-
-    let result: number;
-    switch (expr.operator) {
-      case "*":
-        result = left.value * right.value;
-        break;
-      case "/":
-        if (right.value === 0) throw new Error("Division by zero");
-        result = left.value / right.value;
-        break;
-      case "%":
-        if (right.value === 0) throw new Error("Modulo by zero");
-        result = left.value % right.value;
-        break;
-      default:
-        throw new Error(
-          `Unknown multiplicative operator: ${(expr as { operator: unknown }).operator}`
-        );
-    }
-
-    return { type: ValueType.Number, value: result };
-  }
-
-  return evaluateUnary(expr, env);
-}
-
-function evaluateUnary(expr: UnaryExpression, env: Environment): Value {
-  if (expr.type === NodeType.Unary) {
-    const operand = force(evaluateUnary(expr.operand, env), evaluate);
-
-    switch (expr.operator) {
-      case "!":
-        if (operand.type !== ValueType.Boolean) {
-          throw new Error("! operator requires boolean");
-        }
-        return { type: ValueType.Boolean, value: !operand.value };
-      case "-":
-        if (operand.type !== ValueType.Number) {
-          throw new Error("- operator requires number");
-        }
-        return { type: ValueType.Number, value: -operand.value };
-      default:
-        throw new Error(`Unknown unary operator: ${expr.operator}`);
+    const frame = stack.pop();
+    if (!frame) return value;
+    if (frame.kind === "memoize") {
+      frame.thunk.memoized = value;
+    } else {
+      step = frame.next(value);
     }
   }
-
-  return evaluatePrimary(expr, env);
 }
 
-function evaluatePrimary(expr: PrimaryExpression, env: Environment): Value {
+function evalStep(expr: Node, env: Environment, stack: Frame[]): Step {
+  const evalNext = (next: Node): Step => ({ kind: "eval", expr: next, env });
+  const done = (value: Value): Step => ({ kind: "return", value });
+  const forceThen = (next: Node, then: (value: Value) => Step): Step => {
+    stack.push({ kind: "then", next: then });
+    return evalNext(next);
+  };
+  const forceBoth = (
+    left: Node,
+    right: Node,
+    combine: (left: Value, right: Value) => Value
+  ): Step =>
+    forceThen(left, (l) => forceThen(right, (r) => done(combine(l, r))));
+
   switch (expr.type) {
+    case NodeType.Expression:
+      return evalNext(expr.body);
+
+    case NodeType.Conditional:
+      return forceThen(expr.condition, (condition) => {
+        if (condition.type !== ValueType.Boolean) {
+          throw new Error("Condition must be a boolean");
+        }
+        return evalNext(condition.value ? expr.valueIfTrue : expr.valueIfFalse);
+      });
+
+    case NodeType.LogicalOr:
+      return forceThen(expr.left, (left) =>
+        left.type === ValueType.Boolean && left.value === true
+          ? done(left)
+          : evalNext(expr.right)
+      );
+
+    case NodeType.LogicalAnd:
+      return forceThen(expr.left, (left) =>
+        left.type === ValueType.Boolean && left.value === false
+          ? done(left)
+          : evalNext(expr.right)
+      );
+
+    case NodeType.Equality:
+      return forceBoth(expr.left, expr.right, (left, right) => ({
+        type: ValueType.Boolean,
+        value:
+          expr.operator === "==="
+            ? valuesEqual(left, right)
+            : !valuesEqual(left, right),
+      }));
+
+    case NodeType.Relational:
+      return forceBoth(expr.left, expr.right, (left, right) =>
+        applyRelational(expr.operator, left, right)
+      );
+
+    case NodeType.Additive:
+      return forceBoth(expr.left, expr.right, (left, right) =>
+        applyAdditive(expr.operator, left, right)
+      );
+
+    case NodeType.Multiplicative:
+      return forceBoth(expr.left, expr.right, (left, right) =>
+        applyMultiplicative(expr.operator, left, right)
+      );
+
+    case NodeType.Unary:
+      return forceThen(expr.operand, (operand) =>
+        done(applyUnary(expr.operator, operand))
+      );
+
     case NodeType.Literal:
-      return evaluateLiteral(expr.body);
+      return done(evaluateLiteral(expr.body));
 
     case NodeType.Identifier: {
       const value = lookupVariable(env, expr.name);
       if (!value) {
         throw new Error(`Undefined variable: ${expr.name}`);
       }
-      return value;
+      return done(value);
     }
 
     case NodeType.ArrowFunction:
-      return {
+      return done({
         type: ValueType.Function,
         parameter: expr.parameter.name,
         body: expr.body,
         closure: env,
-      };
+      });
 
-    case NodeType.FunctionCall: {
-      const func = force(evaluate(expr.callee, env), evaluate);
-      if (func.type !== ValueType.Function) {
-        throw new Error(
-          `Cannot call non-function: attempted to call a ${func.type} value`
-        );
-      }
-
-      const argThunk = createThunk(expr.argument, env);
-      return createThunk(
-        func.body,
-        extendEnvironment(func.closure, func.parameter, argThunk)
-      );
-    }
+    case NodeType.FunctionCall:
+      return forceThen(expr.callee, (func) => {
+        if (func.type !== ValueType.Function) {
+          throw new Error(
+            `Cannot call non-function: attempted to call a ${func.type} value`
+          );
+        }
+        const argThunk = createThunk(expr.argument, env);
+        return {
+          kind: "eval",
+          expr: func.body,
+          env: extendEnvironment(func.closure, func.parameter, argThunk),
+        };
+      });
 
     case NodeType.ParenthesizedExpression:
-      return evaluate(expr.expression, env);
+      return evalNext(expr.expression);
 
     default:
       throw new Error(
-        `Unknown primary expression type: ${(expr as { type: unknown }).type}`
+        `Unknown expression type: ${(expr as { type: unknown }).type}`
       );
+  }
+}
+
+function applyRelational(
+  operator: "<" | "<=" | ">" | ">=",
+  left: Value,
+  right: Value
+): Value {
+  if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
+    throw new Error("Relational operators require numbers");
+  }
+  const result = (() => {
+    switch (operator) {
+      case "<":
+        return left.value < right.value;
+      case "<=":
+        return left.value <= right.value;
+      case ">":
+        return left.value > right.value;
+      case ">=":
+        return left.value >= right.value;
+    }
+  })();
+  return { type: ValueType.Boolean, value: result };
+}
+
+function applyAdditive(operator: "+" | "-", left: Value, right: Value): Value {
+  if (operator === "+") {
+    if (left.type === ValueType.String || right.type === ValueType.String) {
+      return {
+        type: ValueType.String,
+        value: valueToString(left) + valueToString(right),
+      };
+    }
+    if (left.type === ValueType.Number && right.type === ValueType.Number) {
+      return { type: ValueType.Number, value: left.value + right.value };
+    }
+    throw new Error("Invalid types for + operator");
+  }
+
+  if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
+    throw new Error("- operator requires numbers");
+  }
+  return { type: ValueType.Number, value: left.value - right.value };
+}
+
+function applyMultiplicative(
+  operator: "*" | "/" | "%",
+  left: Value,
+  right: Value
+): Value {
+  if (left.type !== ValueType.Number || right.type !== ValueType.Number) {
+    throw new Error(`${operator} operator requires numbers`);
+  }
+  const result = (() => {
+    switch (operator) {
+      case "*":
+        return left.value * right.value;
+      case "/":
+        if (right.value === 0) throw new Error("Division by zero");
+        return left.value / right.value;
+      case "%":
+        if (right.value === 0) throw new Error("Modulo by zero");
+        return left.value % right.value;
+    }
+  })();
+  return { type: ValueType.Number, value: result };
+}
+
+function applyUnary(operator: "!" | "-", operand: Value): Value {
+  switch (operator) {
+    case "!":
+      if (operand.type !== ValueType.Boolean) {
+        throw new Error("! operator requires boolean");
+      }
+      return { type: ValueType.Boolean, value: !operand.value };
+    case "-":
+      if (operand.type !== ValueType.Number) {
+        throw new Error("- operator requires number");
+      }
+      return { type: ValueType.Number, value: -operand.value };
   }
 }
 
@@ -292,7 +286,6 @@ function valuesEqual(a: Value, b: Value): boolean {
     case ValueType.Boolean:
       return a.value === (b as typeof a).value;
     case ValueType.Function:
-      return a === b;
     case ValueType.Thunk:
       return a === b;
     default:

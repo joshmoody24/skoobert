@@ -60,8 +60,7 @@ Critical: When testing interpreter functionality, always use the injectable `Out
 
 - `src/types/` - Core type definitions (AST nodes, tokens, values)
 - `src/interpreter/values.ts` - Value types, environments, and thunk utilities
-- `src/interpreter/force.ts` - Thunk evaluation and memoization logic
-- `src/interpreter/evaluate.ts` - Main expression evaluation with lazy semantics
+- `src/interpreter/evaluate.ts` - Expression evaluation and thunk forcing/memoization, run on an explicit stack so deep programs don't overflow the JS call stack
 
 ## Development Notes
 
