@@ -1,5 +1,5 @@
-// Advent of Code 2026, day 1, with every definition inlined down to S and K.
-// Paste your puzzle input into the Input pane (top right toggle).
+// Advent of Code 2026, day 1, with every definition inlined down to S and K
+// Paste your puzzle input into the Input pane (top right toggle)
 
 let S = x => y => z => x(z)(y(z));
 let K = x => y => x;
