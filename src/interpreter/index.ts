@@ -16,6 +16,7 @@ import {
 } from "./values.js";
 import { force } from "./force.js";
 import { evaluate } from "./evaluate.js";
+import { textToChurchList } from "./input.js";
 
 declare const console: { log: (message: unknown) => void };
 
@@ -23,6 +24,8 @@ export type OutputHandler = (value: Value) => void;
 
 export interface InterpreterOptions {
   onOutput?: OutputHandler;
+  // Exposed to the program as `input`; see textToChurchList.
+  input?: string;
 }
 
 export function interpret(
@@ -30,6 +33,9 @@ export function interpret(
   options: InterpreterOptions = {}
 ): void {
   const globalEnv = createGlobalEnvironment();
+  if (options.input !== undefined) {
+    bindGlobal(globalEnv, "input", textToChurchList(options.input));
+  }
   const outputHandler =
     options.onOutput ?? ((value) => console.log(valueToString(value)));
   evaluateProgram(program, globalEnv, outputHandler);

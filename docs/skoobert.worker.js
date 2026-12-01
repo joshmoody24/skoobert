@@ -1,7 +1,7 @@
 import { parse, interpret } from "./skoobert.bundle.js";
 
 self.addEventListener("message", (event) => {
-  const { code, id } = event.data;
+  const { code, inputText, id } = event.data;
 
   try {
     // Parse the code
@@ -10,6 +10,7 @@ self.addEventListener("message", (event) => {
     // Interpret with output handler
     const outputs = [];
     interpret(ast, {
+      input: inputText,
       onOutput: (value) => {
         // Format output based on type
         let text;

@@ -55,6 +55,47 @@
         min-height: 0;
       }
 
+      .output-column {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        min-height: 0;
+      }
+
+      .output-column > .panel:last-child {
+        flex-grow: 1;
+      }
+
+      .panel[hidden] {
+        display: none;
+      }
+
+      #inputPanel,
+      #inputEditor {
+        flex-shrink: 0;
+      }
+
+      #inputEditor {
+        height: 8rem;
+        min-height: 6rem;
+        max-height: 60vh;
+        margin: 0;
+        resize: vertical;
+        font-family: "Courier New", monospace;
+        font-size: 14px;
+        border-radius: 0 0 var(--pico-border-radius) var(--pico-border-radius);
+      }
+
+      #inputToggle {
+        width: auto;
+        margin-bottom: 0;
+      }
+
+      #inputToggle[aria-pressed="true"] {
+        background-color: var(--pico-secondary-background);
+        color: var(--pico-secondary-inverse);
+      }
+
       .panel-header {
         flex-shrink: 0;
         padding: 0.5rem 1rem;
@@ -168,6 +209,14 @@
     <div class="header">
       <div class="title-row">
         <h1>Skoobert Playground</h1>
+        <button
+          id="inputToggle"
+          class="secondary outline"
+          aria-pressed="false"
+          title="Pass numbers to the program as a list named input"
+        >
+          Input
+        </button>
         <select id="exampleSelector">
           <option value="language-overview">Language overview</option>
           <option value="hello-world">Hello world</option>
@@ -190,14 +239,25 @@
         <textarea id="codeEditor"></textarea>
       </div>
 
-      <div class="panel">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
-          <span>Output</span>
-          <div class="control-buttons">
-            <button id="stopButton" class="stop-button">Stop</button>
-          </div>
+      <div class="output-column">
+        <div class="panel" id="inputPanel" hidden>
+          <div class="panel-header">Input</div>
+          <textarea
+            id="inputEditor"
+            placeholder="One number per line"
+            spellcheck="false"
+          ></textarea>
         </div>
-        <div id="output"></div>
+
+        <div class="panel">
+          <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Output</span>
+            <div class="control-buttons">
+              <button id="stopButton" class="stop-button">Stop</button>
+            </div>
+          </div>
+          <div id="output"></div>
+        </div>
       </div>
     </div>
 
@@ -248,6 +308,9 @@
       const output = document.getElementById("output");
       const exampleSelector = document.getElementById("exampleSelector");
       const stopButton = document.getElementById("stopButton");
+      const inputToggle = document.getElementById("inputToggle");
+      const inputPanel = document.getElementById("inputPanel");
+      const inputEditor = document.getElementById("inputEditor");
 
       // Initialize worker
       let worker = null;
@@ -357,8 +420,10 @@
         stopButton.classList.add("active");
 
         // Send code to worker
+        // Hidden input is ignored so output never depends on text you can't see
         worker.postMessage({
           code: code,
+          inputText: inputPanel.hidden ? "" : inputEditor.value,
           id: currentExecutionId
         });
       }
@@ -413,6 +478,14 @@
         loadExample(e.target.value)
       );
       stopButton.addEventListener("click", stopExecution);
+      inputEditor.addEventListener("input", scheduleRun);
+      inputToggle.addEventListener("click", () => {
+        const opening = inputPanel.hidden;
+        inputPanel.hidden = !opening;
+        inputToggle.setAttribute("aria-pressed", String(opening));
+        if (opening) inputEditor.focus();
+        runCode();
+      });
 
       // Load initial example on page load
       loadInitialExample();
